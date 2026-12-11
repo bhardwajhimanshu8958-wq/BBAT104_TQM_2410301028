@@ -481,6 +481,10 @@
                       <label class="block text-xs font-medium text-industrial-300 mb-1">1. License Plate (or Ticket #)</label>
                       <input id="inboundPlateInput" type="text" required placeholder="e.g. UK04-AB-1234"
                         class="w-full bg-industrial-950 border border-industrial-700 rounded-lg px-3 py-2 text-xs text-white font-mono uppercase focus:outline-none focus:border-sky-500">
+                      <button type="button" id="btnDemoVehicleFill" onclick="fillDemoInboundVehicle()"
+                        class="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-industrial-800 hover:bg-industrial-700 text-sky-300 border border-industrial-700 text-[11px] font-medium transition cursor-pointer">
+                        <i class="fa-solid fa-wand-magic-sparkles text-[10px]"></i> Demo Vehicle
+                      </button>
                     </div>
 
                     <div>
@@ -1822,6 +1826,33 @@
     // =========================================================================
     // PORTAL 1: GATE OPERATOR ENTRY & EXIT WORKFLOW
     // =========================================================================
+    function fillDemoInboundVehicle() {
+      const prefixes = ['UK04', 'UK07', 'DL03', 'MH12', 'UP16', 'KA01', 'HR26'];
+      const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+      const activePlates = new Set((state.activeParkedTickets || []).map(t => (t.license_plate || '').toUpperCase()));
+
+      let samplePlate = '';
+      for (let attempt = 0; attempt < 15; attempt++) {
+        const pfx = prefixes[Math.floor(Math.random() * prefixes.length)];
+        const l1 = letters[Math.floor(Math.random() * letters.length)];
+        const l2 = letters[Math.floor(Math.random() * letters.length)];
+        const num = Math.floor(1000 + Math.random() * 9000);
+        const candidate = `${pfx}-${l1}${l2}-${num}`;
+        if (!activePlates.has(candidate)) {
+          samplePlate = candidate;
+          break;
+        }
+      }
+      if (!samplePlate) samplePlate = `UK04-DM-${Math.floor(1000 + Math.random() * 9000)}`;
+
+      const input = document.getElementById('inboundPlateInput');
+      if (input) {
+        input.value = samplePlate;
+        input.focus();
+      }
+      showToast('Demo Vehicle Loaded', `Sample plate ${samplePlate} filled into entry form.`, 'info');
+    }
+
     function onInboundVehicleTypeChange() {
       const vType = document.getElementById('inboundVehicleType').value;
       const hint = document.getElementById('inboundCompatHint');
