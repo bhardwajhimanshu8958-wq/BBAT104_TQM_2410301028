@@ -1,5 +1,7 @@
+
+
 """
-auth.py - JWT Authentication, Password Hashing, and Strict 3-Role RBAC Dependencies.
+auth.py - JWT Authentication, Password Hashing, and Strict 2-Portal RBAC Dependencies.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -112,8 +114,8 @@ async def get_current_user(
 
 def require_role(allowed_roles: List[UserRole]):
     """
-    Strict 3-Role RBAC dependency factory:
-    Enforces Separation of Powers across ADMIN, OPERATOR, and CUSTOMER.
+    Strict 2-Portal RBAC dependency factory:
+    Enforces Separation of Powers across ADMIN and OPERATOR portals.
     Returns HTTP 403 Forbidden whenever an actor attempts cross-role forbidden operations.
     """
     allowed_values = [r.value if isinstance(r, UserRole) else str(r) for r in allowed_roles]

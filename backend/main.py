@@ -271,11 +271,10 @@ def seed_database():
             db.add(rates)
             db.commit()
 
-        # 2. Seed Default Accounts
+        # 2. Seed Default Portal Accounts (2 Portals: Admin & Gate Operator)
         users_to_seed = [
             ("admin1", "admin123", UserRole.ADMIN, "Chief Administrator", "admin@parking.com", "+1-800-555-0101"),
-            ("gateman1", "gate123", UserRole.OPERATOR, "Gate Attendant John", "gateman@parking.com", "+1-800-555-0102"),
-            ("driver1", "driver123", UserRole.CUSTOMER, "Driver Alice Parker", "alice@customer.com", "+1-800-555-0103"),
+            ("gateman1", "gate123", UserRole.OPERATOR, "Gate Operator John", "gateman@parking.com", "+1-800-555-0102"),
         ]
         for uname, pwd, role, name, email, phone in users_to_seed:
             existing = db.query(AccountModel).filter(AccountModel.username == uname).first()
@@ -388,6 +387,25 @@ def seed_database():
         except Exception:
             db.rollback()
 
+        # Reconcile legacy un-exited PAID tickets on spots that are no longer occupied by them
+        all_spots = db.query(ParkingSpotModel).all()
+        reconciled = False
+        for s in all_spots:
+            unexited = db.query(ParkingTicketModel).filter(
+                ParkingTicketModel.spot_id == s.id,
+                ParkingTicketModel.actual_exit_time.is_(None),
+                ParkingTicketModel.status.in_([ParkingTicketStatus.ACTIVE.value, ParkingTicketStatus.PAID.value])
+            ).order_by(ParkingTicketModel.issued_at.desc()).all()
+            if not unexited:
+                continue
+            for idx, tkt in enumerate(unexited):
+                if s.status != SlotStatus.OCCUPIED.value or idx > 0:
+                    if tkt.status == ParkingTicketStatus.PAID.value:
+                        tkt.actual_exit_time = tkt.issued_at
+                        reconciled = True
+        if reconciled:
+            db.commit()
+
         # Seed Initial Audit Log
         if not db.query(AuditLogModel).first():
             log_audit(
@@ -424,8 +442,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Parking Management System - Production Backend",
-    description="Full-stack Parking Management System demonstrating Grokking Reference OOD, Strict 3-Role RBAC, and Production Edge Cases.",
-    version="2.0.0",
+    description="Full-stack Parking Management System with Two-Portal Architecture (Admin & Gate Operator), Grokking OOD, and Q03 Usability.",
+    version="2.1.0",
     lifespan=lifespan
 )
 
@@ -446,12 +464,18 @@ app.add_middleware(
 
 @app.post("/api/auth/login", response_model=Token)
 def login(form_data: LoginRequest, db: Session = Depends(get_db)):
-    """Authenticate user with username and password, returns signed JWT."""
+    """Authenticate user with username and password, returns signed JWT for Admin or Gate Operator portal."""
     user = db.query(AccountModel).filter(AccountModel.username == form_data.username).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password."
+        )
+
+    if user.role == UserRole.CUSTOMER.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User/Driver portal has been retired. Please sign in to the Admin or Gate Operator portal."
         )
 
     access_token = create_access_token(data={"sub": user.username, "role": user.role})
@@ -469,18 +493,22 @@ def login(form_data: LoginRequest, db: Session = Depends(get_db)):
 def quick_role_token(role: str, db: Session = Depends(get_db)):
     """
     1-Click Role Switcher helper for the UI:
-    Issues pre-signed JWT token for the requested role (admin1, gateman1, driver1).
+    Issues pre-signed JWT token for the two active portals (admin1, gateman1).
     """
+    norm_role = role.lower().strip()
+    if norm_role in ("customer", "driver"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User/Driver portal is retired. Only Admin and Gate Operator portals are available."
+        )
     role_map = {
         "admin": "admin1",
         "operator": "gateman1",
-        "gateman": "gateman1",
-        "customer": "driver1",
-        "driver": "driver1"
+        "gateman": "gateman1"
     }
-    target_username = role_map.get(role.lower())
+    target_username = role_map.get(norm_role)
     if not target_username:
-        raise HTTPException(status_code=400, detail=f"Unknown role '{role}'. Use admin, operator, or customer.")
+        raise HTTPException(status_code=400, detail=f"Unknown role '{role}'. Use admin or operator.")
 
     user = db.query(AccountModel).filter(AccountModel.username == target_username).first()
     if not user:
@@ -924,10 +952,12 @@ def operator_check_in(
             if vehicle:
                 ticket = db.query(ParkingTicketModel).filter(
                     ParkingTicketModel.vehicle_id == vehicle.id,
+                    ParkingTicketModel.actual_exit_time.is_(None),
                     ParkingTicketModel.status.in_([
                         ParkingTicketStatus.RESERVED.value,
                         ParkingTicketStatus.EXPIRED.value,
-                        ParkingTicketStatus.ACTIVE.value
+                        ParkingTicketStatus.ACTIVE.value,
+                        ParkingTicketStatus.PAID.value
                     ])
                 ).order_by(ParkingTicketModel.issued_at.desc()).first()
 
@@ -939,66 +969,70 @@ def operator_check_in(
                     detail="Entry Denied: Reservation has EXPIRED due to no-show. The stall was automatically reclaimed by the system."
                 )
 
-            # 2. Check if already active inside the facility
-            if ticket.status == ParkingTicketStatus.ACTIVE.value:
+            # 2. Check if already active inside the facility (or un-exited PAID pass)
+            if ticket.status == ParkingTicketStatus.ACTIVE.value or (
+                ticket.status == ParkingTicketStatus.PAID.value and ticket.actual_exit_time is None and ticket.spot and ticket.spot.status == SlotStatus.OCCUPIED.value
+            ):
+                spot_label = ticket.spot.spot_number if ticket.spot else "assigned stall"
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Vehicle is already checked in and inside the parking lot."
+                    detail=f"Vehicle is already checked in at {spot_label} (Ticket {ticket.ticket_number}). Complete exit before re-entry."
                 )
 
-            # 3. Strictly check that slot.status == SlotStatus.RESERVED
-            spot = db.query(ParkingSpotModel).filter(ParkingSpotModel.id == ticket.spot_id).with_for_update().first()
-            if not spot or spot.status != SlotStatus.RESERVED.value:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Entry Denied: Reservation has EXPIRED due to no-show. The stall was automatically reclaimed by the system."
+            # 3. Only handle RESERVED tickets as pre-booked gate check-in
+            if ticket.status == ParkingTicketStatus.RESERVED.value:
+                spot = db.query(ParkingSpotModel).filter(ParkingSpotModel.id == ticket.spot_id).with_for_update().first()
+                if not spot or spot.status != SlotStatus.RESERVED.value:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Entry Denied: Reservation has EXPIRED due to no-show. The stall was automatically reclaimed by the system."
+                    )
+
+                ticket.status = ParkingTicketStatus.ACTIVE.value
+                ticket.entry_time = now
+                ticket.barrier_opened = True
+                spot.status = SlotStatus.OCCUPIED.value
+                db.commit()
+                db.refresh(ticket)
+
+                log_audit(
+                    db,
+                    actor_username=current_user.username,
+                    actor_role=current_user.role,
+                    action="GATE_CHECK_IN_RESERVED",
+                    details=f"Reserved vehicle {ticket.vehicle.license_plate} checked in at {req.entrance_panel_id}. Barrier opened. Spot {ticket.spot.spot_number} marked OCCUPIED."
                 )
 
-            ticket.status = ParkingTicketStatus.ACTIVE.value
-            ticket.entry_time = now
-            ticket.barrier_opened = True
-            spot.status = SlotStatus.OCCUPIED.value
-            db.commit()
-            db.refresh(ticket)
-
-            log_audit(
-                db,
-                actor_username=current_user.username,
-                actor_role=current_user.role,
-                action="GATE_CHECK_IN_RESERVED",
-                details=f"Reserved vehicle {ticket.vehicle.license_plate} checked in at {req.entrance_panel_id}. Barrier opened. Spot {ticket.spot.spot_number} marked OCCUPIED."
-            )
-
-            return TicketResponse(
-                id=ticket.id,
-                ticket_number=ticket.ticket_number,
-                spot_id=ticket.spot_id,
-                spot_number=ticket.spot.spot_number,
-                floor_name=ticket.spot.floor.name,
-                license_plate=ticket.vehicle.license_plate,
-                vehicle_type=ticket.vehicle.vehicle_type,
-                issued_at=ticket.issued_at,
-                entry_time=ticket.entry_time,
-                booked_start=ticket.booked_start,
-                booked_end=ticket.booked_end,
-                actual_exit_time=ticket.actual_exit_time,
-                status=ParkingTicketStatus(ticket.status),
-                base_amount=ticket.base_amount,
-                overstay_amount=ticket.overstay_amount,
-                penalty_amount=ticket.penalty_amount,
-                total_amount=ticket.total_amount,
-                barrier_opened=ticket.barrier_opened,
-                entrance_panel_id=ticket.entrance_panel_id,
-                exit_panel_id=ticket.exit_panel_id,
-                is_lost_override=ticket.is_lost_override
-            )
+                return TicketResponse(
+                    id=ticket.id,
+                    ticket_number=ticket.ticket_number,
+                    spot_id=ticket.spot_id,
+                    spot_number=ticket.spot.spot_number,
+                    floor_name=ticket.spot.floor.name,
+                    license_plate=ticket.vehicle.license_plate,
+                    vehicle_type=ticket.vehicle.vehicle_type,
+                    issued_at=ticket.issued_at,
+                    entry_time=ticket.entry_time,
+                    booked_start=ticket.booked_start,
+                    booked_end=ticket.booked_end,
+                    actual_exit_time=ticket.actual_exit_time,
+                    status=ParkingTicketStatus(ticket.status),
+                    base_amount=ticket.base_amount,
+                    overstay_amount=ticket.overstay_amount,
+                    penalty_amount=ticket.penalty_amount,
+                    total_amount=ticket.total_amount,
+                    barrier_opened=ticket.barrier_opened,
+                    entrance_panel_id=ticket.entrance_panel_id,
+                    exit_panel_id=ticket.exit_panel_id,
+                    is_lost_override=ticket.is_lost_override
+                )
 
         # Case B: Walk-in customer drive-up
         if not req.license_plate:
             raise HTTPException(status_code=400, detail="License plate is required for walk-in check-in.")
 
         plate = req.license_plate.strip().upper()
-        # Find spot: either requested spot_id or first available compatible spot
+        # Find spot: either requested spot_id or nearest compatible available spot (lowest floor first)
         target_spot = None
         if req.spot_id:
             target_spot = db.query(ParkingSpotModel).filter(ParkingSpotModel.id == req.spot_id).with_for_update().first()
@@ -1010,13 +1044,16 @@ def operator_check_in(
             if not is_compat:
                 raise HTTPException(status_code=400, detail=msg)
         else:
-            # Auto-assign suitable spot strictly filtered by compatibility
+            # Auto-assign nearest compatible spot ordered by floor_number then spot_number
             v_type_str = req.vehicle_type.value if hasattr(req.vehicle_type, "value") else str(req.vehicle_type).upper()
             compatible_types = VEHICLE_SPOT_COMPATIBILITY.get(v_type_str, [ParkingSpotType.COMPACT.value, ParkingSpotType.LARGE.value])
-            target_spot = db.query(ParkingSpotModel).filter(
+            target_spot = db.query(ParkingSpotModel).join(ParkingFloorModel).filter(
                 ParkingSpotModel.status == SlotStatus.AVAILABLE.value,
                 ParkingSpotModel.spot_type.in_(compatible_types)
-            ).first()
+            ).order_by(
+                ParkingFloorModel.floor_number.asc(),
+                ParkingSpotModel.spot_number.asc()
+            ).with_for_update().first()
 
             if not target_spot:
                 raise HTTPException(status_code=409, detail=f"Parking Lot Full! No available spots for {req.vehicle_type.value}.")
@@ -1126,22 +1163,77 @@ def get_pending_reservations(
     return output
 
 
+def _find_active_ticket_for_exit(
+    db: Session,
+    ticket_number: Optional[str] = None,
+    license_plate: Optional[str] = None,
+    query: Optional[str] = None
+) -> Optional[ParkingTicketModel]:
+    """
+    Resolve an un-exited parking ticket by Ticket Number OR License Plate.
+    Handles unified lookup so Gate Operators can scan either a barcode ticket or type a plate.
+    """
+    raw = (query or ticket_number or license_plate or "").strip()
+    if not raw:
+        return None
+
+    # 1. Exact Ticket Number lookup (case-insensitive normalization)
+    tkt = db.query(ParkingTicketModel).filter(
+        ParkingTicketModel.ticket_number == raw.upper()
+    ).first()
+    if tkt:
+        return tkt
+
+    # 2. License Plate lookup for currently parked / un-exited ticket
+    plate = (license_plate or raw).strip().upper()
+    vehicle = db.query(VehicleModel).filter(VehicleModel.license_plate == plate).first()
+    if not vehicle:
+        return None
+
+    return db.query(ParkingTicketModel).filter(
+        ParkingTicketModel.vehicle_id == vehicle.id,
+        ParkingTicketModel.actual_exit_time.is_(None),
+        ParkingTicketModel.status.in_([
+            ParkingTicketStatus.ACTIVE.value,
+            ParkingTicketStatus.PAID.value
+        ])
+    ).order_by(ParkingTicketModel.issued_at.desc()).first()
+
+
 @app.get("/api/operator/active-parked-tickets", response_model=List[TicketResponse])
 def get_active_parked_tickets(
     current_user: AccountModel = Depends(require_role([UserRole.OPERATOR, UserRole.ADMIN])),
     db: Session = Depends(get_db)
 ):
     """
-    Returns all vehicles currently parked or pre-paid inside the facility awaiting exit.
-    Allows Gate Operator 1-click exit POS scan without manual typing.
+    Returns ONLY vehicles currently parked inside occupied stalls awaiting exit,
+    enriched with live elapsed duration and estimated parking fee.
     """
-    tickets = db.query(ParkingTicketModel).filter(
+    tickets = db.query(ParkingTicketModel).join(ParkingSpotModel).filter(
+        ParkingSpotModel.status == SlotStatus.OCCUPIED.value,
         ParkingTicketModel.status.in_([ParkingTicketStatus.ACTIVE.value, ParkingTicketStatus.PAID.value]),
         ParkingTicketModel.actual_exit_time.is_(None)
     ).order_by(ParkingTicketModel.issued_at.desc()).all()
 
+    now = datetime.now(timezone.utc)
+    rates = db.query(ParkingRateModel).first()
+    seen_spots = set()
     output = []
+
     for t in tickets:
+        if t.spot_id in seen_spots:
+            continue
+        seen_spots.add(t.spot_id)
+
+        entry = t.entry_time or t.issued_at
+        if entry and entry.tzinfo is None:
+            entry = entry.replace(tzinfo=timezone.utc)
+        elapsed_mins = max(0, int((now - entry).total_seconds() / 60)) if entry else 0
+        est_fee = 0.0
+        if t.status != ParkingTicketStatus.PAID.value and rates and entry:
+            calc = calculate_ticket_fee(entry, now, t.booked_end, rates, is_lost=t.is_lost_override)
+            est_fee = calc["total_amount"]
+
         output.append(TicketResponse(
             id=t.id,
             ticket_number=t.ticket_number,
@@ -1165,7 +1257,9 @@ def get_active_parked_tickets(
             exit_panel_id=t.exit_panel_id,
             is_lost_override=t.is_lost_override,
             is_prepaid=getattr(t, "is_prepaid", False),
-            exit_window_minutes=getattr(t, "exit_window_minutes", 15)
+            exit_window_minutes=getattr(t, "exit_window_minutes", 15),
+            elapsed_minutes=elapsed_mins,
+            estimated_fee=est_fee
         ))
     return output
 
@@ -1173,21 +1267,26 @@ def get_active_parked_tickets(
 @app.get("/api/operator/scan-fee", response_model=FeeCalculationResponse)
 @app.get("/api/operator/calculate-exit-fee", response_model=FeeCalculationResponse)
 def operator_calculate_exit_fee(
-    ticket_number: str = Query(...),
+    ticket_number: Optional[str] = Query(None, description="Ticket number or license plate"),
+    license_plate: Optional[str] = Query(None, description="Vehicle license plate"),
+    query: Optional[str] = Query(None, description="Ticket number or license plate"),
     current_user: AccountModel = Depends(require_role([UserRole.OPERATOR])),
     db: Session = Depends(get_db)
 ):
     """
     Operator ExitPanel preview:
-    Scans ticket and computes live billing breakdown including overstay penalties
-    and 2-minute immediate exit grace period check.
-    If ticket was pre-paid online, shows 'PAYMENT VERIFIED: Settled Online via UPI. Net Due: ₹0.00'.
+    Scans ticket OR vehicle license plate and computes live billing breakdown including
+    overstay penalties and 2-minute immediate exit grace period check.
     """
-    ticket = db.query(ParkingTicketModel).filter(
-        ParkingTicketModel.ticket_number == ticket_number.strip()
-    ).first()
+    ticket = _find_active_ticket_for_exit(db, ticket_number=ticket_number, license_plate=license_plate, query=query)
     if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found.")
+        raise HTTPException(status_code=404, detail="No active parking ticket found for that Ticket ID or License Plate.")
+
+    if ticket.actual_exit_time is not None:
+        raise HTTPException(status_code=400, detail=f"Ticket {ticket.ticket_number} has already exited and been closed.")
+
+    if ticket.status == ParkingTicketStatus.EXPIRED.value:
+        raise HTTPException(status_code=400, detail=f"Ticket {ticket.ticket_number} is EXPIRED (no-show).")
 
     now = datetime.now(timezone.utc)
     entry = ticket.entry_time or ticket.issued_at
@@ -1195,7 +1294,7 @@ def operator_calculate_exit_fee(
         entry = entry.replace(tzinfo=timezone.utc)
     rates = db.query(ParkingRateModel).first()
 
-    # Pre-Paid Online check
+    # Pre-Paid check
     if ticket.status == ParkingTicketStatus.PAID.value:
         duration_minutes = max(1, math.ceil((now - entry).total_seconds() / 60.0))
         return FeeCalculationResponse(
@@ -1215,7 +1314,7 @@ def operator_calculate_exit_fee(
             lost_ticket_fee=0.0,
             total_amount=0.0,
             status=ticket.status,
-            message="PAYMENT VERIFIED: Settled Online via UPI. Net Due: ₹0.00"
+            message="PAYMENT VERIFIED: Previously settled. Net Due: ₹0.00"
         )
 
     calc = calculate_ticket_fee(entry, now, ticket.booked_end, rates, is_lost=ticket.is_lost_override)
@@ -1248,25 +1347,26 @@ def operator_check_out(
     db: Session = Depends(get_db)
 ):
     """
-    Gate Attendant ExitPanel endpoint:
-    Processes Cash / POS card payment, releases the spot back to AVAILABLE,
-    opens the exit barrier gate, and updates ticket status to PAID.
-    If ticket was pre-paid online, clears exit and raises barrier directly without double-charging.
+    Gate Operator ExitPanel endpoint:
+    Accepts Ticket Number OR License Plate, processes payment, frees the parking stall,
+    opens the exit barrier, and returns complete receipt details.
     """
     now = datetime.now(timezone.utc)
 
     with db_write_lock:
-        ticket = db.query(ParkingTicketModel).filter(
-            ParkingTicketModel.ticket_number == req.ticket_number.strip()
-        ).first()
+        ticket = _find_active_ticket_for_exit(db, ticket_number=req.ticket_number, license_plate=req.license_plate)
         if not ticket:
-            raise HTTPException(status_code=404, detail="Ticket not found.")
+            raise HTTPException(status_code=404, detail="No active parking ticket found for checkout.")
 
         if ticket.status == ParkingTicketStatus.PAID.value and ticket.actual_exit_time:
             raise HTTPException(status_code=400, detail="Ticket is already checked out and closed.")
 
+        entry = ticket.entry_time or ticket.issued_at
+        if entry and entry.tzinfo is None:
+            entry = entry.replace(tzinfo=timezone.utc)
+        duration_minutes = max(0, int((now - entry).total_seconds() / 60)) if entry else 0
+
         if ticket.status == ParkingTicketStatus.PAID.value:
-            # Pre-paid online: release spot to AVAILABLE, open barrier, record checkout
             ticket.actual_exit_time = now
             ticket.exit_panel_id = req.exit_panel_id
             ticket.barrier_opened = True
@@ -1280,7 +1380,7 @@ def operator_check_out(
                 actor_role=current_user.role,
                 action="GATE_CHECK_OUT_PREPAID",
                 details=(
-                    f"Vehicle {ticket.vehicle.license_plate if ticket.vehicle else 'N/A'} (Pre-Paid Online) checked out at {req.exit_panel_id}. "
+                    f"Vehicle {ticket.vehicle.license_plate if ticket.vehicle else 'N/A'} (Pre-Settled) checked out at {req.exit_panel_id}. "
                     f"Net Collected: ₹0.00. Spot {ticket.spot.spot_number if ticket.spot else 'N/A'} released to AVAILABLE. Exit Barrier Opened."
                 )
             )
@@ -1289,14 +1389,22 @@ def operator_check_out(
                 "status": "SUCCESS",
                 "ticket_number": ticket.ticket_number,
                 "license_plate": ticket.vehicle.license_plate if ticket.vehicle else "N/A",
+                "vehicle_type": ticket.vehicle.vehicle_type if ticket.vehicle else "CAR",
                 "spot_number": ticket.spot.spot_number if ticket.spot else "N/A",
+                "entry_time": entry.isoformat() if entry else None,
+                "actual_exit_time": now.isoformat(),
+                "duration_minutes": duration_minutes,
+                "base_fee": 0.0,
+                "overstay_fee": 0.0,
+                "lost_ticket_fee": 0.0,
                 "total_collected": 0.0,
+                "payment_type": "PREPAID",
+                "reference_id": "PRE-SETTLED",
                 "barrier_opened": True,
-                "message": "PAYMENT VERIFIED: Settled Online via UPI. Net Due: ₹0.00. Exit cleared! Barrier opened."
+                "message": "PAYMENT VERIFIED: Previously settled. Net Due: ₹0.00. Exit cleared! Barrier opened."
             }
 
         rates = db.query(ParkingRateModel).first()
-        entry = ticket.entry_time or ticket.issued_at
         calc = calculate_ticket_fee(entry, now, ticket.booked_end, rates, is_lost=ticket.is_lost_override)
 
         # Update ticket totals
@@ -1314,13 +1422,15 @@ def operator_check_out(
             ticket.spot.status = SlotStatus.AVAILABLE.value
 
         # Create Payment record if fee > 0
+        ref_id = "GRACE-FREE"
         if ticket.total_amount > 0:
+            ref_id = f"POS-{uuid.uuid4().hex[:8].upper()}"
             payment = PaymentModel(
                 ticket_id=ticket.id,
                 amount=ticket.total_amount,
                 payment_type=req.payment_type.value,
                 status=PaymentStatus.COMPLETED.value,
-                reference_id=f"POS-{uuid.uuid4().hex[:8].upper()}"
+                reference_id=ref_id
             )
             db.add(payment)
 
@@ -1342,10 +1452,19 @@ def operator_check_out(
             "status": "SUCCESS",
             "ticket_number": ticket.ticket_number,
             "license_plate": ticket.vehicle.license_plate,
+            "vehicle_type": ticket.vehicle.vehicle_type,
             "spot_number": ticket.spot.spot_number,
+            "entry_time": entry.isoformat() if entry else None,
+            "actual_exit_time": now.isoformat(),
+            "duration_minutes": calc["duration_minutes"],
+            "base_fee": calc["base_fee"],
+            "overstay_fee": calc["overstay_fee"],
+            "lost_ticket_fee": calc["lost_ticket_fee"],
             "total_collected": ticket.total_amount,
+            "payment_type": req.payment_type.value,
+            "reference_id": ref_id,
             "barrier_opened": True,
-            "message": f"Exit cleared! Barrier opened. Thank you for parking with us. ({calc['message']})"
+            "message": f"Exit cleared! Barrier opened. ({calc['message']})"
         }
 
 
@@ -1675,13 +1794,26 @@ def admin_update_rates(
     return rates
 
 
+@app.get("/api/admin/users", response_model=List[UserResponse])
+def admin_list_staff_users(
+    current_user: AccountModel = Depends(require_role([UserRole.ADMIN])),
+    db: Session = Depends(get_db)
+):
+    """Admin endpoint to view active Admin and Gate Operator portal accounts."""
+    return db.query(AccountModel).filter(
+        AccountModel.role.in_([UserRole.ADMIN.value, UserRole.OPERATOR.value])
+    ).order_by(AccountModel.id.asc()).all()
+
+
 @app.post("/api/admin/attendants", response_model=UserResponse)
 def admin_create_attendant(
     req: UserCreate,
     current_user: AccountModel = Depends(require_role([UserRole.ADMIN])),
     db: Session = Depends(get_db)
 ):
-    """Admin endpoint to create operator/attendant accounts."""
+    """Admin endpoint to create Admin or Gate Operator accounts (2-Portal Policy)."""
+    if req.role == UserRole.CUSTOMER:
+        raise HTTPException(status_code=400, detail="Only ADMIN or OPERATOR portal accounts can be created.")
     existing = db.query(AccountModel).filter(AccountModel.username == req.username).first()
     if existing:
         raise HTTPException(status_code=400, detail=f"Username '{req.username}' already registered.")

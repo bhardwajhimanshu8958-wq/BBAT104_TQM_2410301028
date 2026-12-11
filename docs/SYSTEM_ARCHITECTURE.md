@@ -57,16 +57,14 @@ graph TD
 
 #### 1.1 Presentation Tier (Client)
 - **Zero-Dependency Modern Web Client**: Built with semantic HTML5, Vanilla JavaScript (ES6+), and styled using Tailwind CSS and FontAwesome industrial iconography.
-- **Role-Segmented Operational Interfaces**:
-  - **Chief Administrator Console**: Live multi-floor capacity gauges, stall maintenance master, automated floor expansion, system tariff configuration, and financial audit logs.
-  - **Gate Attendant Terminal**: 1-click quick-select for pre-reserved inbound vehicles, optical ticket validation, barrier servo telemetry, and POS checkout cash register.
-  - **Customer Self-Service Portal**: Live visual floor occupancy map, pre-booking engine, and real-time digital pass generator with mobile UPI settlement.
-- **Faculty Edge-Case Console**: Integrated drawer for live viva demonstrations (multi-vehicle concurrency race injector, overstay penalty backdater, and no-show sweep trigger).
+- **Role-Segmented Operational Interfaces (2 Portals Only)**:
+  - **Admin Portal (`ADMIN`)**: Live multi-floor capacity gauges, stall maintenance master, automated floor expansion, system tariff configuration, staff account management, calendar financial audit logs, and TQM Quality Verification Lab.
+  - **Gate Operator Portal (`OPERATOR`)**: Guided 3-step Vehicle Entry (plate, compatibility check, auto/manual stall selection, Entry Ticket Slip), Live Lot Map with Q03 Search/Filters, guided 3-step Exit & Fee Settlement (by Ticket # or License Plate), thermal receipt printing, lost-ticket override, and incident logging.
 
 #### 1.2 Ingress & Security Tier (API Gateway)
 - **FastAPI Asynchronous Gateway**: Asynchronous ASGI server running on Uvicorn, handling high-concurrency non-blocking I/O.
 - **Cryptographic Token Engine**: Stateless JSON Web Token (JWT) distribution utilizing HMAC-SHA256 signatures with 8-hour token expiration.
-- **Strict Role-Based Access Control (RBAC)**: Declarative dependency injection via `require_role([...])` enforcing zero-trust endpoint access across three hierarchical roles: `ADMIN`, `OPERATOR`, and `CUSTOMER`.
+- **Strict Role-Based Access Control (RBAC)**: Declarative dependency injection via `require_role([...])` enforcing zero-trust endpoint access across the two active operational portals: `ADMIN` and `OPERATOR`.
 - **Clean Fallback Static Asset Routing**: Serves the single-page frontend application seamlessly at the root path (`/`) via Starlette `StaticFiles(directory="../frontend", html=True)`.
 
 #### 1.3 Core Business Application Engine
@@ -174,9 +172,9 @@ flowchart TD
     CheckGrace -- Yes --> Grace[Immediate Grace Period Applied: ₹0.00] --> Output
     
     CheckGrace -- No --> BaseHours[Compute Base Hours: ceil(elapsed_time)]
-    BaseHours --> Tier1[Hour 1: ₹50.00]
-    Tier1 --> Tier2[Hours 2-3: ₹30.00/hr]
-    Tier2 --> Tier3[Hours 4+: ₹20.00/hr]
+    BaseHours --> Tier1[Hour 1: ₹40.00]
+    Tier1 --> Tier2[Hours 2-3: ₹35.00/hr]
+    Tier2 --> Tier3[Hours 4+: ₹25.00/hr]
     
     Tier3 --> OverstayCheck{Exit Time > Booked End Time?}
     OverstayCheck -- No --> SumBase[Total = Base Tier Fee] --> Output
@@ -199,12 +197,12 @@ $$\text{If } \text{Duration}_{\text{minutes}} \le 2 \text{ and } t_{\text{exit}}
 **Condition 3: Tiered Hourly Parking Fee ($B$)**
 Let $h_{\text{base}} = \max(1, \lceil \text{Duration} / 3600 \rceil)$:
 $$B = \sum_{i=1}^{h_{\text{base}}} \text{Rate}(i)$$
-$$\text{Rate}(i) = \begin{cases} \text{₹}50.00, & i = 1 \\ \text{₹}30.00, & i \in \{2, 3\} \\ \text{₹}20.00, & i \ge 4 \end{cases}$$
+$$\text{Rate}(i) = \begin{cases} \text{₹}40.00, & i = 1 \\ \text{₹}35.00, & i \in \{2, 3\} \\ \text{₹}25.00, & i \ge 4 \end{cases}$$
 
 **Condition 4: Overstay Penalty Multiplier ($P$)**
 If $t_{\text{exit}} > t_{\text{booked\_end}}$:
 $$h_{\text{excess}} = \max(1, \lceil (t_{\text{exit}} - t_{\text{booked\_end}}) / 3600 \rceil)$$
-$$P = h_{\text{excess}} \times \text{Rate}_{\text{remaining}} \times M_{\text{overstay}} = h_{\text{excess}} \times 20.00 \times 1.50$$
+$$P = h_{\text{excess}} \times \text{Rate}_{\text{remaining}} \times M_{\text{overstay}} = h_{\text{excess}} \times 25.00 \times 1.50$$
 
 **Total Billable Charge:**
 $$\text{Total Fee} = B + P$$

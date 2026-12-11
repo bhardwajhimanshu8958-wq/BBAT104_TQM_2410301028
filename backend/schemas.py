@@ -171,7 +171,8 @@ class FeeCalculationResponse(BaseModel):
 
 
 class CheckOutRequest(BaseModel):
-    ticket_number: str
+    ticket_number: Optional[str] = None
+    license_plate: Optional[str] = None
     exit_panel_id: str = "EXIT_PANEL_1"
     payment_type: PaymentType = PaymentType.CASH
 
@@ -208,6 +209,8 @@ class TicketResponse(BaseModel):
     is_lost_override: bool
     is_prepaid: bool = False
     exit_window_minutes: Optional[int] = 15
+    elapsed_minutes: Optional[int] = None
+    estimated_fee: Optional[float] = None
 
 
 # ============================================================================

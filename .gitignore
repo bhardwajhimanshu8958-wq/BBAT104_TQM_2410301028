@@ -1,0 +1,16 @@
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# SQLite transient WAL/SHM journal files
+*.db-wal
+*.db-shm
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

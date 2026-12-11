@@ -81,8 +81,13 @@ parking-management/
 ├── frontend/
 │   └── index.html           # Unified industrial single-page application & responsive theme engine
 ├── docs/
-│   ├── SYSTEM_ARCHITECTURE.md # Detailed architectural breakdown, schemas & flow specifications
-│   └── SRS.md               # Software Requirements Specification (IEEE 830 compliant)
+│   ├── SYSTEM_ARCHITECTURE.md   # Detailed architectural breakdown, schemas & flow specifications
+│   ├── SRS.md                   # Software Requirements Specification (IEEE 830 compliant)
+│   └── TQM_REVIEW_3_4_REPORT.md # Review 1-4 TQM consolidation & verification report
+├── tqm/
+│   ├── Stakeholder_Analysis_2410301028.xlsx  # Stakeholder Register, Power-Interest & Comms Plan
+│   ├── FMEA_Risk_Analysis_2410301028.xlsx    # Module/Process FMEA with calculated RPN & Chart
+│   └── House_of_Quality_HOQ_2410301028.xlsx  # 6-Room House of Quality (QFD) & Benchmark Charts
 └── README.md                # Principal technical documentation & deployment guide
 ```
 
@@ -153,9 +158,9 @@ Features dynamic CSS variable runtime injection driven by `html[data-theme="..."
 * Hardware telemetry indicator displaying inbound/outbound barrier state (`LOWERED` vs `RAISED`).
 
 ### Real-Time Search & Multi-Filters
-* Instant client-side filtering across stall maps and customer ticket passes.
-* Dual-input matching on license plates, ticket identifiers, vehicle categories, and slot IDs.
-* Responsive multi-floor visual matrix highlighting slot states with distinct industrial badges.
+* Instant client-side filtering across both **Admin Stall Management** and **Gate Operator Live Lot Map**.
+* Multi-criteria matching on license plates, ticket identifiers, vehicle categories, stall status, and floor numbers.
+* Interactive map actions in the Gate Operator Portal: click any `AVAILABLE` stall to start Check-In, or click any `OCCUPIED` stall to start Check-Out.
 
 ### Calendar & Date-Range Query Tool
 * Interactive temporal range selector (`start_date` to `end_date`) supporting single-day audits and multi-day interval sweeps.
@@ -164,50 +169,38 @@ Features dynamic CSS variable runtime injection driven by `html[data-theme="..."
 
 ---
 
-## 6. Role-Isolated Operations & Diagnostics
+## 6. Two-Portal Operational Design (Admin & Gate Operator)
 
-Access privileges are enforced through cryptographic JWT bearer validation:
+Per faculty review feedback, the unnecessary separate User/Driver portal was retired in favor of a streamlined **2-Portal Architecture** with strict JWT/BCrypt RBAC isolation:
 
-### 1. Customer / Driver Portal
-* **Live Vacancy Discovery**: Live inspection of available stalls across all facility tiers.
-* **Self-Service Pre-Booking**: Automated reservation with license plate registration and duration commitment.
-* **Digital Entry Pass**: Optical QR/barcode display, slot routing data, and live hold validity countdown timer.
-* **Fast-Action Sandbox**:
-  * *1-Click Demo Booking*: Automatically discovers an available stall and generates a live demo ticket pass.
-  * *Fast-Forward 15m Expiry*: Simulates hold expiration to verify background slot deallocation.
+### 1. Gate Operator Portal (`OPERATOR`)
+* **Guided 3-Step Vehicle Entry (Check-In)**:
+  1. Enter License Plate (or pick any pending pre-booked hold) and select Vehicle Category (`CAR`, `MOTORBIKE`, `VAN`, `TRUCK`, `ELECTRIC`) with live compatibility hints.
+  2. Choose **Auto-Assign Nearest Compatible Stall** (Ground Floor first) or pick a specific free stall from the dynamic dropdown.
+  3. Issue an **Entry Ticket Confirmation Slip** with Ticket #, Assigned Stall, Entry Time, and automatic gate opening.
+* **Guided 3-Step Vehicle Exit & Fee Settlement (Check-Out)**:
+  1. Select directly from **Currently Parked Vehicles** (showing live elapsed duration and estimated fee) or search/scan by **Ticket # OR License Plate**.
+  2. Review itemized breakdown: 2-minute Free Grace Period, Tiered Hourly Rates (`₹40 / ₹35 / ₹25`), `1.5×` Overstay Penalty, or `₹500` Lost Ticket surcharge.
+  3. Settle via `CASH`, `UPI_ONLINE`, `CREDIT_CARD`, or `FASTAG`, open exit barrier, free stall back to `AVAILABLE`, and print the **80mm Thermal Exit Receipt**.
+* **Live Parking Lot Map**: Visual floor-by-floor stall grid with Q03 Search & Filters and 1-click *Park Here →* / *Check Out →* actions.
+* **Lost Ticket, Barrier Safety & Incident Log**: Statutory `₹500` lost-ticket override, obstacle rebound sensor check, and shift incident recording.
 
-### 2. Gate Operator Portal
-* **Inbound Lane Terminal**:
-  * Real-time "Pending Bookings" quick-select drawer.
-  * 1-Click auto-population of vehicle plate, category, and assigned stall.
-  * Optical ticket issuance and servo barrier actuation (`RAISE`).
-* **Outbound POS Terminal**:
-  * Optical ticket scanner with live itemized breakdown (Base Rate, Overstay Penalty, Total Due).
-  * Multi-method payment settlement supporting `CASH`, `UPI_ONLINE`, and `FASTAG_RFID`.
-  * Thermal receipt generator with modal preview and formatted print stylesheet.
-* **Integrated Hardware & Edge-Case Simulators**:
-  * **SIM 1 (Concurrency Race)**: Concurrent stress-test testing atomic slot allocation under concurrent load.
-  * **SIM 2 (Dynamic Overstay)**: Injects artificial overstay timestamps (+1h, +3h, +6h, +12h) to validate 1.5x surcharge calculations.
-  * **SIM 5 (Safety Sensor Rebound)**: Simulates physical obstacle detection during barrier closure, triggering an immediate safety rebound cycle.
-  * **SIM 7 (Lost Ticket Override)**: Assesses statutory lost ticket fee (₹500.00), appends audit trail entry, and clears the exit gate.
-
-### 3. Chief Administrator Portal
-* **Facility Topology Governance**: Real-time management of floors, stall inventories, and dynamic multi-tier floor provisioning.
-* **FAILOVER-03 Sector Quarantine**: Emergency facility lockdown control to transition entire floors into `MAINTENANCE` mode.
-* **3-Vector RBAC Security Matrix**: Automated penetration testing tool validating that cross-role access attempts (Operator accessing Admin rates, Customer accessing Gate check-in, Anonymous accessing Audit logs) return strict `403 Forbidden` and `401 Unauthorized` responses.
-* **Master Audit Ledger**: Immutable system event stream tracking all vehicle entries, exits, barrier overrides, rate alterations, and background daemon actions.
+### 2. Admin Portal (`ADMIN`)
+* **Overview & Stall Management**: Live facility capacity summary cards, Q03 Search & Filter stall grid, Add Floor / Add Stall, per-stall maintenance toggles, and emergency floor maintenance quarantine.
+* **Pricing & Staff Accounts**: Dynamic tariff schedule editor and **Staff Account Management** (`GET /api/admin/users`, `POST /api/admin/attendants`) for Admin & Gate Operator accounts.
+* **Calendar Reports & Audit**: Q03 Calendar date-range picker (`Today`, `Yesterday`, `Last 7 Days`) with reconciled revenue totals, shift transactions, and operational audit trail.
+* **Quality & Testing Lab**: Dedicated TQM verification tab housing the Concurrency Lock Stress Test, Overstay Simulator, Expired Hold Reaper Daemon, and 2-Portal RBAC Security Audit.
 
 ---
 
 ## 7. Default Credentials
 
-The platform initializes with pre-seeded accounts configured for immediate authentication across all operational roles:
+The platform initializes with pre-seeded accounts for the **two active portals** (`ADMIN` and `OPERATOR`):
 
 | Operational Role | Username | Password | Access Scope |
 |:---|:---|:---|:---|
-| **Chief Administrator** | `admin1` | `admin123` | Full system governance, rate tariffs, dynamic floor provisioning, audit ledger, and sector quarantine. |
-| **Gate Operator** | `gateman1` | `gate123` | Inbound barrier terminal, outbound POS cashier, thermal receipts, and lane edge-case simulators. |
-| **Customer / Driver** | `driver1` | `driver123` | Public vacancy board, self-service slot reservation, digital passes, and mobile UPI settlement. |
+| **Admin Portal** | `admin1` | `admin123` | Facility overview, stall/floor management, tariff rules, staff accounts, calendar audit, and TQM Quality Lab. |
+| **Gate Operator Portal** | `gateman1` | `gate123` | Guided 3-step vehicle entry/exit desk, live parking lot map, POS receipts, lost ticket override, and incident log. |
 
 ---
 
@@ -264,3 +257,17 @@ Once the application is initialized, access the following local endpoints:
 * **Credential Encryption**: Industry-standard **BCrypt** with salted hashing routines.
 * **Privilege Segregation**: Dependency injection guards (`require_role`) enforce strict role boundaries on every administrative and operational endpoint.
 * **Database Concurrency Security**: WAL journaling prevents database locks and ensures transactional integrity under load.
+
+---
+
+## 10. TQM Course Deliverables (Reviews 1–4)
+
+* **Student:** Himanshu Bhardwaj | **Roll No.:** `2410301028` | **S.No.:** `27` | **Branch/Sec:** CSE – A
+* **Course:** BBAT104 (Total Quality Management) | **Quality Goal:** `Q03: Improve Usability` (Dark Mode, Custom Themes, Dashboard Overview, Search Filters, Calendar)
+
+| Deliverable | Description | File |
+|---|---|---|
+| **Review 1–4 Consolidation Report** | Review 1–2 corrections alignment + Review 3–4 TQM metrics summary | [`docs/TQM_REVIEW_3_4_REPORT.md`](docs/TQM_REVIEW_3_4_REPORT.md) |
+| **Stakeholder Analysis Sheet** | 10 stakeholders, Power-Interest Grid (`P × I`), Q03 alignment & PDCA Comms Plan | [`tqm/Stakeholder_Analysis_2410301028.xlsx`](tqm/Stakeholder_Analysis_2410301028.xlsx) |
+| **FMEA Risk Matrix (RPN)** | 16 failure modes mapped to 12 modules/processes (`Avg RPN: 166.6 → 19.1`, `88.5%` reduction) | [`tqm/FMEA_Risk_Analysis_2410301028.xlsx`](tqm/FMEA_Risk_Analysis_2410301028.xlsx) |
+| **House of Quality (HOQ)** | 6-Room QFD matrix (`10 WHATs × 10 HOWs`), Correlation Roof & Competitive Benchmarking | [`tqm/House_of_Quality_HOQ_2410301028.xlsx`](tqm/House_of_Quality_HOQ_2410301028.xlsx) |

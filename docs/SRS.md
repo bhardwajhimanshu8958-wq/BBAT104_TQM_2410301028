@@ -12,10 +12,10 @@ This Software Requirements Specification (SRS) document details the functional a
 The scope of AS-PMS encompasses:
 - Decoupled RESTful API Gateway delivering sub-100ms request/response cycles.
 - Multi-floor stall management with dynamic level expansion (P1, P2, P3).
-- Strict 3-tier Role-Based Access Control (Admin, Gate Operator, Customer).
+- Strict 2-Portal Role-Based Access Control (**Admin Portal** and **Gate Operator Portal**).
 - Grokking Object-Oriented Design (OOD) vehicle-to-stall compatibility matrix.
 - Lifespan background reaper worker executing automated no-show reclamation.
-- Digital self-service mobile pass clearance and Point of Sale (POS) exit gate settlement.
+- Guided 3-step Vehicle Entry & Exit workflow with unified Plate/Ticket scan and Point of Sale (POS) receipt settlement.
 
 ---
 
@@ -24,10 +24,10 @@ The scope of AS-PMS encompasses:
 #### 2.1 System Environment & Architecture
 AS-PMS operates as an asynchronous, single-server multi-tiered application. The backend is written in Python (FastAPI, SQLAlchemy, SQLite WAL), communicating over JSON/REST with a single-page web application (HTML5, ES6+, Tailwind CSS).
 
-#### 2.2 User Classes and Roles
-- **Chief Administrator (`ADMIN`)**: Oversees facility master data, configures hourly tariffs and overstay penalties, toggles stall maintenance states, commissions new floors/stalls, and audits financial logs.
-- **Gate Attendant / Operator (`OPERATOR`)**: Manages physical ingress and egress gates, processes 1-click check-ins for pre-reserved vehicles, dispenses active tickets, scans digital passes, and executes physical POS payments.
-- **Registered Customer / Driver (`CUSTOMER`)**: Inspects live floor occupancy, executes atomic reservations, tracks digital gate passes, and settles parking fees online via simulated UPI/Card.
+#### 2.2 User Classes and Roles (Two-Portal Architecture)
+- **Chief Administrator (`ADMIN`)**: Oversees facility master data, configures hourly tariffs and overstay penalties, manages Admin & Gate Operator accounts, toggles stall/floor maintenance states, commissions new floors/stalls, and audits financial logs via Calendar Date-Range Reconciliation.
+- **Gate Operator (`OPERATOR`)**: Operates the complete physical vehicle entry and exit lifecycle — 3-step check-in (plate/type, auto-assign or manual stall selection, entry ticket slip), Live Lot Map inspection, unified Plate/Ticket exit fee calculation, POS settlement, thermal receipt printing, and lost-ticket/incident handling.
+*(Note: The separate Customer/Driver self-service portal was retired per review feedback; drivers interact directly through Gate Operator entry slips and exit receipts.)*
 
 ---
 
@@ -46,7 +46,7 @@ graph LR
 
 #### FR-1: Authentication & Cryptographic Role-Based Access Control
 - **FR-1.1**: The system shall authenticate users via `POST /api/auth/login` using username and BCrypt-hashed passwords (`bcrypt.gensalt()`).
-- **FR-1.2**: Upon successful credential verification, the system shall issue a signed JSON Web Token (JWT) using `HS256` encoding containing `sub` (username), `role` (ADMIN, OPERATOR, or CUSTOMER), and an 8-hour expiration timestamp.
+- **FR-1.2**: Upon successful credential verification, the system shall issue a signed JSON Web Token (JWT) using `HS256` encoding containing `sub` (username) and `role` (`ADMIN` or `OPERATOR`). Login attempts by retired `CUSTOMER` accounts shall be rejected with `HTTP 403 Forbidden`.
 - **FR-1.3**: The API Gateway shall intercept all secured endpoints via `require_role([...])` dependency injection. Unauthorized role access shall immediately abort with `HTTP 403 Forbidden`. Missing or invalid tokens shall abort with `HTTP 401 Unauthorized`.
 - **FR-1.4**: Passwords shall never be stored in plain text. Default administrative and operator accounts shall be seeded automatically during application lifespan startup if missing.
 
@@ -73,9 +73,9 @@ graph LR
 - **FR-4.1**: All datetime comparisons for billing shall be evaluated in timezone-aware UTC (`datetime.now(timezone.utc)`).
 - **FR-4.2**: **Immediate Exit Grace Period**: If duration is $\le 2$ minutes AND no overstay past the reserved window occurred, total amount due shall be ₹0.00.
 - **FR-4.3**: **Standard Tier Rates**: Durations exceeding 2 minutes shall be billed at hourly progressive rates:
-  - Hour 1: Base first-hour rate (₹50.00)
-  - Hours 2 and 3: Second/third-hour rate (₹30.00/hr)
-  - Hours 4+: Remaining-hour rate (₹20.00/hr)
+  - Hour 1: Base first-hour rate (₹40.00)
+  - Hours 2 and 3: Second/third-hour rate (₹35.00/hr)
+  - Hours 4+: Remaining-hour rate (₹25.00/hr)
 - **FR-4.4**: **Overstay Penalty Multiplier**: If actual exit time exceeds `booked_end`, excess hours shall incur a statutory $1.5\times$ penalty multiplier:
   $$\text{Overstay Fee} = \lceil\text{Excess Hours}\rceil \times \text{Remaining Hourly Rate} \times 1.5$$
 - **FR-4.5**: **Non-Conflicting Digital Pass Settlement**:
