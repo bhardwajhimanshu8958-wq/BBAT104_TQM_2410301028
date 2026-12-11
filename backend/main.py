@@ -1769,13 +1769,17 @@ def admin_update_rates(
         rates = ParkingRateModel()
         db.add(rates)
 
-    rates.first_hour_rate = req.first_hour_rate
-    rates.second_third_hour_rate = req.second_third_hour_rate
-    rates.remaining_hour_rate = req.remaining_hour_rate
+    if req.first_hour_rate is not None:
+        rates.first_hour_rate = req.first_hour_rate
+    if req.second_third_hour_rate is not None:
+        rates.second_third_hour_rate = req.second_third_hour_rate
+    if req.remaining_hour_rate is not None:
+        rates.remaining_hour_rate = req.remaining_hour_rate
     rates.overstay_multiplier = req.overstay_multiplier
     rates.lost_ticket_fee = req.lost_ticket_fee
     rates.grace_period_minutes = req.grace_period_minutes
-    rates.reservation_hold_minutes = req.reservation_hold_minutes
+    if req.reservation_hold_minutes is not None:
+        rates.reservation_hold_minutes = req.reservation_hold_minutes
     rates.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(rates)

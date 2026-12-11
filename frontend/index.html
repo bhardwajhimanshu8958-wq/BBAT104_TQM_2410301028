@@ -889,39 +889,30 @@
             <!-- Pricing Schedule Form -->
             <div class="lg:col-span-2 bg-industrial-900 border border-industrial-800 rounded-xl p-5 space-y-4">
               <div class="pb-3 border-b border-industrial-800">
-                <h2 class="text-sm font-bold text-white">Parking Tariff & Penalty Configuration</h2>
-                <p class="text-xs text-industrial-400 mt-0.5">Configure hourly slab rates, overstay surcharge, grace window, and lost-ticket fee</p>
+                <h2 class="text-sm font-bold text-white">Penalty &amp; Grace Period Configuration</h2>
+                <p class="text-xs text-industrial-400 mt-0.5">Configure overstay surcharge multiplier, lost-ticket penalty, and free exit grace period</p>
               </div>
               <form onsubmit="handleAdminSaveTariff(event)" class="space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-                  <div class="bg-industrial-950 p-3 rounded-lg border border-industrial-800">
-                    <label class="block text-industrial-300 font-semibold mb-1">1st Hour Rate (₹)</label>
-                    <input id="adminRateFirstHour" type="number" step="0.5" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                  <div class="bg-industrial-950 p-3.5 rounded-lg border border-industrial-800 space-y-1">
+                    <label class="block text-rose-400 font-semibold">Overstay Multiplier</label>
+                    <input id="adminRateOverstayMult" type="number" step="0.1" min="1" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-rose-300 font-bold font-mono">
+                    <div class="text-[11px] text-industrial-400">Multiplier applied on excess hours</div>
                   </div>
-                  <div class="bg-industrial-950 p-3 rounded-lg border border-industrial-800">
-                    <label class="block text-industrial-300 font-semibold mb-1">Hours 2–3 Rate (₹/hr)</label>
-                    <input id="adminRateSecondThird" type="number" step="0.5" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
+                  <div class="bg-industrial-950 p-3.5 rounded-lg border border-industrial-800 space-y-1">
+                    <label class="block text-rose-400 font-semibold">Lost Ticket Penalty (₹)</label>
+                    <input id="adminRateLostFee" type="number" step="1" min="1" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
+                    <div class="text-[11px] text-industrial-400">Flat fee when ticket is lost</div>
                   </div>
-                  <div class="bg-industrial-950 p-3 rounded-lg border border-industrial-800">
-                    <label class="block text-industrial-300 font-semibold mb-1">Hours 4+ Rate (₹/hr)</label>
-                    <input id="adminRateRemaining" type="number" step="0.5" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
-                  </div>
-                  <div class="bg-industrial-950 p-3 rounded-lg border border-industrial-800">
-                    <label class="block text-rose-400 font-semibold mb-1">Overstay Multiplier</label>
-                    <input id="adminRateOverstayMult" type="number" step="0.1" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-rose-300 font-bold font-mono">
-                  </div>
-                  <div class="bg-industrial-950 p-3 rounded-lg border border-industrial-800">
-                    <label class="block text-rose-400 font-semibold mb-1">Lost Ticket Penalty (₹)</label>
-                    <input id="adminRateLostFee" type="number" step="1" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
-                  </div>
-                  <div class="bg-industrial-950 p-3 rounded-lg border border-industrial-800">
-                    <label class="block text-industrial-300 font-semibold mb-1">Free Grace Period (Min)</label>
-                    <input id="adminRateGraceMin" type="number" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
+                  <div class="bg-industrial-950 p-3.5 rounded-lg border border-industrial-800 space-y-1">
+                    <label class="block text-industrial-300 font-semibold">Free Grace Period (Min)</label>
+                    <input id="adminRateGraceMin" type="number" min="0" required class="w-full bg-industrial-900 border border-industrial-700 rounded-lg p-2 text-white font-mono">
+                    <div class="text-[11px] text-industrial-400">Free exit turnaround limit</div>
                   </div>
                 </div>
                 <div class="flex justify-end">
                   <button type="submit" class="theme-btn px-5 py-2.5 rounded-lg text-xs uppercase tracking-wider cursor-pointer">
-                    <i class="fa-solid fa-floppy-disk"></i> Save Tariff Settings
+                    <i class="fa-solid fa-floppy-disk"></i> Save Pricing Rules
                   </button>
                 </div>
               </form>
@@ -2247,9 +2238,6 @@
     function populateTariffForm() {
       if (!state.rates) return;
       const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-      setVal('adminRateFirstHour', state.rates.first_hour_rate);
-      setVal('adminRateSecondThird', state.rates.second_third_hour_rate);
-      setVal('adminRateRemaining', state.rates.remaining_hour_rate);
       setVal('adminRateOverstayMult', state.rates.overstay_multiplier);
       setVal('adminRateLostFee', state.rates.lost_ticket_fee);
       setVal('adminRateGraceMin', state.rates.grace_period_minutes);
@@ -2262,17 +2250,13 @@
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            first_hour_rate: parseFloat(document.getElementById('adminRateFirstHour').value),
-            second_third_hour_rate: parseFloat(document.getElementById('adminRateSecondThird').value),
-            remaining_hour_rate: parseFloat(document.getElementById('adminRateRemaining').value),
             overstay_multiplier: parseFloat(document.getElementById('adminRateOverstayMult').value),
             lost_ticket_fee: parseFloat(document.getElementById('adminRateLostFee').value),
-            grace_period_minutes: parseInt(document.getElementById('adminRateGraceMin').value),
-            reservation_hold_minutes: state.rates ? state.rates.reservation_hold_minutes : 15
+            grace_period_minutes: parseInt(document.getElementById('adminRateGraceMin').value)
           })
         });
         state.rates = data;
-        showToast('Tariff Saved', 'Updated pricing rules are now active.', 'success');
+        showToast('Pricing Rules Saved', 'Updated penalty and grace period settings are now active.', 'success');
       } catch (e) {}
     }
 

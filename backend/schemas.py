@@ -102,13 +102,13 @@ class FloorResponse(BaseModel):
 # ============================================================================
 
 class RateUpdate(BaseModel):
-    first_hour_rate: float = Field(..., gt=0, description="Base rate for the 1st hour")
-    second_third_hour_rate: float = Field(..., gt=0, description="Hourly rate for 2nd and 3rd hours")
-    remaining_hour_rate: float = Field(..., gt=0, description="Hourly rate for 4th hour onwards")
+    first_hour_rate: Optional[float] = Field(None, gt=0, description="Base rate for the 1st hour")
+    second_third_hour_rate: Optional[float] = Field(None, gt=0, description="Hourly rate for 2nd and 3rd hours")
+    remaining_hour_rate: Optional[float] = Field(None, gt=0, description="Hourly rate for 4th hour onwards")
     overstay_multiplier: float = Field(..., ge=1.0, description="Penalty multiplier applied on excess hours")
     lost_ticket_fee: float = Field(..., gt=0, description="Flat penalty fee for lost ticket overrides")
     grace_period_minutes: int = Field(..., ge=0, description="Free exit grace period for immediate turnaround")
-    reservation_hold_minutes: int = Field(..., ge=1, description="Grace window before unclaimed reservations expire")
+    reservation_hold_minutes: Optional[int] = Field(None, ge=1, description="Grace window before unclaimed reservations expire")
 
 
 class RateResponse(BaseModel):
